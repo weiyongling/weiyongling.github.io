@@ -17,24 +17,13 @@
  *   3. btoaUrl 改为完整 UTF-8 base64，非 ASCII 跳转链不再算错。
  *   4. 登录失效改用 islogin 接口 + 业务错误码判定，区分“真失效”和“接口/风控失败”。
  *   5. 新增 wskey -> pt_key 无感续期（genToken + appjmp），续期成功自动改写本地 cookie。
- *   6. 多账号：从持久化 jd_jjg_accounts_url 指向的 Mac 同步服务拉取；失败用本地缓存；
- *      每轮最多处理 3 个账号，游标轮转，避免单次任务超时。
- *   7. 每个账号独立 info/风控/刷新，刷新后的 pt_key 和抓到的 wskey 会 POST 回 Mac 服务。
  *
- * 前置:
- *   - 单账号: 用 jd_jjg_cookie.js 重写抓一次 cookie（键 jd_jjg_cookie_v1）
- *   - 多账号: Mac 运行 jd_mobile_login.js 扫码，再运行 jd_accounts_server.js，
- *            并在 QX 运行一次服务打印的 setup.js 任务
+ * 前置: 用 jd_jjg_cookie.js 重写抓一次 cookie（键 jd_jjg_cookie_v1）
  * 配置: [task_local] 建议一天跑多于一次（幂等，已完成的任务自动跳过）
  */
 
 const KEY = "jd_jjg_cookie_v1";
 const RISK_KEY = "jd_jjg_risk_v1";
-const ACCOUNTS_URL_KEY = "jd_jjg_accounts_url";       // 由 Mac 同步服务写入
-const ACCOUNTS_TOKEN_KEY = "jd_jjg_accounts_token";   // 由 Mac 同步服务写入
-const ACCOUNTS_CACHE_KEY = "jd_jjg_accounts_v1";      // QX 本地账号缓存（含刷新后的 pt_key）
-const MULTI_CAPTURE_KEY = "jd_jjg_cookies_by_pin_v1"; // 重写脚本按 pin 保存的抓包
-const CURSOR_KEY = "jd_jjg_account_cursor";           // 多账号轮转游标
 const ACTIVITY_ID = "4";
 const PROJ_DOTASK = "8HoEASbP7wrRmmLitaDHK1LJEWf";
 const PROJ_SIGN = "2e6bqfSg5RhoFXpJC7NmLS6yojHb";
@@ -43,13 +32,11 @@ const PROJ_SIGN = "2e6bqfSg5RhoFXpJC7NmLS6yojHb";
 const START_TS = Date.now();
 const MAX_RUNTIME_MS = 8 * 60 * 1000;   // 单次总时长上限 8 分钟
 const MAX_BROWSE_ROUNDS = 12;           // 单账号最多完成 12 轮浏览
-const MAX_ACCOUNTS_PER_RUN = 3;         // 单次最多处理 3 个账号，剩余下轮继续
 const SESSION_GAP_MS = 600;             // 风控会话各请求间隔
 const REFRESH_INTERVAL_MS = 12 * 3600 * 1000; // wskey 续期最小间隔 12h
 
 const UA = "jdapp;iPhone;16.1.83;;;M/5.0;appBuild/171204;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;";
 const UA_ANDROID = "jdapp;android;11.1.4;;;appBuild/98176;ef/1;Mozilla/5.0 (Linux; Android 12; M2102K1C Build/SKQ1.220303.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/97.0.4692.98 Mobile Safari/537.36";
-const UA_WEB = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms + Math.floor(Math.random() * 600)));
 const enc = s => encodeURIComponent(s);
@@ -325,10 +312,10 @@ async function maybeRefreshCookie(force) {
     }
     const r = await refreshByWskey();
     if (r.ok) {
-        console.log("[jd_jjg] " + (prefsHandle.pin || "") + " wskey 续期成功，已更新本地 pt_key");
-        $notify("京东家居馆 · " + (prefsHandle.pin || ""), "cookie 已无感续期 ✅", "pt_key 已自动刷新，无需重新抓包");
+        console.log("[jd_jjg] wskey 续期成功，已更新本地 pt_key");
+        $notify("京东家居馆", "cookie 已无感续期 ✅", "pt_key 已自动刷新，无需重新抓包");
     } else {
-        console.log("[jd_jjg] " + (prefsHandle.pin || "") + " wskey 续期失败: " + r.reason);
+        console.log("[jd_jjg] wskey 续期失败: " + r.reason);
     }
     return r;
 }
@@ -368,13 +355,12 @@ function loadRisk(cookie) {
 // ---------------- 业务接口 ----------------
 
 function buildForm(functionId, bodyStr, t) {
-    const thor = isThorAccount();
     return "functionId=" + enc(functionId) +
         "&body=" + enc(bodyStr) +
         "&appid=home-marketing" +
-        (thor ? "" : "&loginType=2") +
+        "&loginType=2" +
         "&area=" + enc(prefsHandle.area) +
-        "&client=" + (thor ? "h5" : "apple") +
+        "&client=apple" +
         "&osVersion=" + enc(prefsHandle.osVersion) +
         "&networkType=wifi&d_model=" + enc(prefsHandle.d_model) +
         "&d_brand=" + enc(prefsHandle.d_brand) +
@@ -388,11 +374,9 @@ async function api(functionId, bodyObj) {
     const bodyStr = JSON.stringify(bodyObj);
     const t = Date.now();
     const form = buildForm(functionId, bodyStr, t);
-    const thor = isThorAccount();
-    const client = thor ? "h5" : "apple";
     const url = "https://api.m.jd.com/api?functionId=" + enc(functionId) + "&body=" + enc(bodyStr) +
-        "&appid=home-marketing" + (thor ? "" : "&loginType=2") + "&area=" + enc(prefsHandle.area) +
-        "&client=" + client + "&osVersion=" + enc(prefsHandle.osVersion) +
+        "&appid=home-marketing&loginType=2&area=" + enc(prefsHandle.area) +
+        "&client=apple&osVersion=" + enc(prefsHandle.osVersion) +
         "&networkType=wifi&d_model=" + enc(prefsHandle.d_model) +
         "&d_brand=" + enc(prefsHandle.d_brand) + "&screen=" + enc(screenInfo().out) +
         "&openudid=" + enc(prefsHandle.openudid) +
@@ -405,7 +389,7 @@ async function api(functionId, bodyObj) {
             "Content-Type": "application/x-www-form-urlencoded",
             "Origin": "https://pro.m.jd.com",
             "Referer": "https://pro.m.jd.com/mall/active/4SitPQagKibGQK1HX7J83sroHj5x/index.html",
-            "User-Agent": thor ? UA_WEB : UA,
+            "User-Agent": UA,
             "Cookie": prefsHandle.cookie
         },
         body: form
@@ -426,7 +410,7 @@ function riskPost(fn, appid, bodyObj) {
         headers: {
             "content-type": "application/x-www-form-urlencoded",
             origin: "https://pro.m.jd.com", referer: "https://pro.m.jd.com/",
-            "user-agent": isThorAccount() ? UA_WEB : UA, Cookie: prefsHandle.cookie
+            "user-agent": UA, Cookie: prefsHandle.cookie
         },
         body: body
     }, 20000).then(r => ({
@@ -441,7 +425,7 @@ function openPage(url) {
         url: url,
         method: "GET",
         headers: {
-            "user-agent": isThorAccount() ? UA_WEB : UA,
+            "user-agent": UA,
             Cookie: prefsHandle.cookie,
             referer: "https://pro.m.jd.com/mall/active/4SitPQagKibGQK1HX7J83sroHj5x/index.html"
         }
@@ -591,269 +575,67 @@ function rewardText(r) {
     return extra;
 }
 
-// ---------------- 多账号 ----------------
+// ---------------- 主流程 ----------------
 
-function accountPin(a) {
-    if (!a) return "";
-    return a.pin || a.pt_pin ||
-        cookieVal(a.cookie || "", "pt_pin") ||
-        cookieVal(a.cookie || "", "pin") ||
-        a._pst || "";
-}
-
-function normalizeAccount(a) {
-    const src = a || {};
-    let cookie = src.cookie || "";
-    if (!cookie && src.pt_key) {
-        cookie = "pt_key=" + src.pt_key + "; pt_pin=" + (src.pt_pin || "") + ";";
-    }
-    const hasPtKey = !!cookieVal(cookie, "pt_key");
-    const wskey = hasPtKey ? (src.wskey || cookieVal(cookie, "wskey")) : "";
-    if (wskey && cookieVal(cookie, "wskey") !== wskey) {
-        cookie = replaceCookie(cookie, "wskey", wskey);
-    }
-    const pin = accountPin(src) || cookieVal(cookie, "pt_pin") || cookieVal(cookie, "pin");
-    return {
-        pin: pin,
-        cookie: cookie,
-        thor: src.thor || cookieVal(cookie, "thor") || "",
-        area: src.area || "1_72_2799_0",
-        openudid: src.openudid || pin || "",
-        osVersion: src.osVersion || "17.0",
-        d_model: src.d_model || "iPhone15,2",
-        d_brand: src.d_brand || "Apple",
-        screen: src.screen || "390*844",
-        clientVersion: src.clientVersion || "16.1.90",
-        wskey: wskey,
-        refreshed_at: Number(src.refreshed_at || 0),
-        updated_at: Number(src.updated_at || 0)
-    };
-}
-
-// thor 是 PC 扫码拿到的 Web 票据：不能带 loginType=2，否则接口报未登录
-function isThorAccount() {
-    return !cookieVal(prefsHandle.cookie, "pt_key") && !!cookieVal(prefsHandle.cookie, "thor");
-}
-
-function mergeAccount(remote, cached) {
-    const out = Object.assign({}, remote);
-    const fields = ["wskey", "area", "openudid", "osVersion", "d_model", "d_brand", "screen", "clientVersion", "pt_pin", "thor"];
-    for (const k of fields) if (!out[k] && cached[k]) out[k] = cached[k];
-
-    // 远端是最近一次扫码登录，缓存是最近一次 wskey 刷新：谁更新用谁
-    const remoteTs = Number(remote.updated_at || 0);
-    const cachedTs = Number(cached.refreshed_at || cached.updated_at || 0);
-    if (cachedTs > remoteTs) {
-        out.pt_key = cached.pt_key || out.pt_key;
-        out.cookie = cached.cookie || out.cookie;
-        out.refreshed_at = cached.refreshed_at || out.refreshed_at;
-        out.updated_at = cached.updated_at || out.updated_at;
-    }
-    if (out.wskey) {
-        out.cookie = out.cookie || "";
-        if (cookieVal(out.cookie, "wskey") !== out.wskey) out.cookie = replaceCookie(out.cookie, "wskey", out.wskey);
-    }
-    return out;
-}
-
-function mergeLocalCaptures(accounts) {
-    let map = {};
-    try { map = JSON.parse($prefs.valueForKey(MULTI_CAPTURE_KEY) || "{}") || {}; } catch (e) { map = {}; }
-    for (const a of accounts) {
-        const pin = accountPin(a);
-        const cap = map[pin];
-        if (!pin || !cap) continue;
-
-        if (cap.wskey) a.wskey = cap.wskey;
-        for (const k of ["area", "openudid", "osVersion", "d_model", "d_brand", "screen", "clientVersion"]) {
-            if (!a[k] && cap[k]) a[k] = cap[k];
-        }
-
-        const capKey = cookieVal(cap.cookie || "", "pt_key");
-        const capTs = Number(cap.captured_at_ts || 0);
-        const curTs = Number(a.refreshed_at || a.updated_at || 0);
-        if (capKey && capTs > curTs) {
-            a.pt_key = capKey;
-            a.cookie = cap.cookie;
-            a.refreshed_at = capTs;
-        }
-        if (a.wskey) {
-            a.cookie = a.cookie || "";
-            if (cookieVal(a.cookie, "wskey") !== a.wskey) a.cookie = replaceCookie(a.cookie, "wskey", a.wskey);
-        }
-    }
-}
-
-function finalizeAccounts(list) {
-    const out = list.map(normalizeAccount);
-    mergeLocalCaptures(out);
-    $prefs.setValueForKey(JSON.stringify(out), ACCOUNTS_CACHE_KEY);
-    return out;
-}
-
-async function loadAccounts() {
-    let cached = [];
-    try {
-        const c = JSON.parse($prefs.valueForKey(ACCOUNTS_CACHE_KEY) || "[]");
-        cached = Array.isArray(c) ? c : (c.accounts || []);
-    } catch (e) { cached = []; }
-
-    // 兼容旧版单账号
-    if (!cached.length) {
-        const raw = $prefs.valueForKey(KEY) || "";
-        if (raw) {
-            try {
-                const a = JSON.parse(raw);
-                a.pin = a.pin || cookieVal(a.cookie || "", "pt_pin");
-                cached = [a];
-            } catch (e) { }
-        }
-    }
-
-    const url = $prefs.valueForKey(ACCOUNTS_URL_KEY) || "";
-    const token = $prefs.valueForKey(ACCOUNTS_TOKEN_KEY) || "";
-    if (!url) {
-        return { accounts: finalizeAccounts(cached), source: cached.length ? "cache" : "none" };
-    }
-
-    const full = url + (url.indexOf("?") >= 0 ? "&" : "?") + "token=" + enc(token);
-    const r = await fetchWithTimeout({
-        url: full, method: "GET", headers: { "user-agent": UA }
-    }, 15000);
-
-    let remote = null;
-    try {
-        const j = JSON.parse(r.body);
-        remote = Array.isArray(j) ? j : (j.accounts || []);
-    } catch (e) { remote = null; }
-
-    if (!remote || !remote.length) {
-        return {
-            accounts: finalizeAccounts(cached),
-            source: cached.length ? "cache" : "none",
-            error: "远端无数据"
-        };
-    }
-
-    const byPin = {};
-    for (const a of remote) {
-        const p = accountPin(a);
-        if (p) byPin[p] = a;
-    }
-    for (const a of cached) {
-        const p = accountPin(a);
-        if (!p) continue;
-        byPin[p] = byPin[p] ? mergeAccount(byPin[p], a) : a;
-    }
-    const merged = Object.keys(byPin).map(k => byPin[k]);
-    return { accounts: finalizeAccounts(merged), source: "remote" };
-}
-
-function saveAccount(account) {
-    let cached = [];
-    try {
-        const c = JSON.parse($prefs.valueForKey(ACCOUNTS_CACHE_KEY) || "[]");
-        cached = Array.isArray(c) ? c : (c.accounts || []);
-    } catch (e) { cached = []; }
-    const pin = accountPin(account);
-    if (!pin) return;
-    let found = false;
-    for (let i = 0; i < cached.length; i++) {
-        if (accountPin(cached[i]) === pin) { cached[i] = account; found = true; break; }
-    }
-    if (!found) cached.push(account);
-    $prefs.setValueForKey(JSON.stringify(cached), ACCOUNTS_CACHE_KEY);
-}
-
-async function reportAccount(account) {
-    const url = $prefs.valueForKey(ACCOUNTS_URL_KEY) || "";
-    if (!url) return;
-    const token = $prefs.valueForKey(ACCOUNTS_TOKEN_KEY) || "";
-    const base = url.replace(/\/accounts\.json.*$/, "").replace(/\/+$/, "");
-    const reportUrl = base + "/report?token=" + enc(token);
-    const payload = Object.assign({}, account, { reported_at: Date.now() });
-    const r = await fetchWithTimeout({
-        url: reportUrl,
-        method: "POST",
-        headers: { "content-type": "application/json", "user-agent": UA },
-        body: JSON.stringify(payload)
-    }, 15000);
-    console.log("[jd_jjg] report " + (account.pin || "") + " status=" + (r.statusCode || 0));
-}
-
-function syncAccountFromPrefs(account) {
-    account.cookie = prefsHandle.cookie;
-    account.pt_key = cookieVal(prefsHandle.cookie, "pt_key");
-    account.pt_pin = cookieVal(prefsHandle.cookie, "pt_pin");
-    account.thor = cookieVal(prefsHandle.cookie, "thor") || account.thor || "";
-    account.wskey = cookieVal(prefsHandle.cookie, "wskey") || prefsHandle.wskey || account.wskey || "";
-    account.refreshed_at = Number(prefsHandle.refreshed_at || account.refreshed_at || 0);
-    account.area = prefsHandle.area || account.area;
-    account.openudid = prefsHandle.openudid || account.openudid;
-    account.osVersion = prefsHandle.osVersion || account.osVersion;
-    account.d_model = prefsHandle.d_model || account.d_model;
-    account.d_brand = prefsHandle.d_brand || account.d_brand;
-    account.screen = prefsHandle.screen || account.screen;
-    account.clientVersion = prefsHandle.clientVersion || account.clientVersion;
-    if (account.refreshed_at > 0) account.updated_at = account.refreshed_at;
-}
-
-// ---------------- 单账号执行 ----------------
-
-async function runAccount(account) {
-    prefsHandle = normalizeAccount(account);
-    const pin = prefsHandle.pin || "未知账号";
+async function main() {
     const taskLines = [];
-
-    if (!prefsHandle.cookie ||
-        (!cookieVal(prefsHandle.cookie, "pt_key") && !cookieVal(prefsHandle.cookie, "thor"))) {
-        $notify("京东家居馆❗️ · " + pin, "cookie 缺失", "请重新扫码登录或等待同步");
-        return { ok: false, pin: pin, lines: taskLines };
+    const raw = $prefs.valueForKey(KEY) || "";
+    if (!raw) {
+        $notify("京东家居馆❗️", "未获取到 cookie", "开启 jd_jjg_cookie 重写规则，打开 App 家居馆活动页一次");
+        $done();
+        return;
+    }
+    try {
+        prefsHandle = JSON.parse(raw);
+    } catch (e) {
+        $notify("京东家居馆❗️", "cookie 数据损坏", "重新开启重写规则抓一次 cookie");
+        $done();
+        return;
+    }
+    if (!prefsHandle.cookie || prefsHandle.cookie.indexOf("pt_key=") < 0) {
+        $notify("京东家居馆❗️", "cookie 缺失凭证", "重新抓一次 cookie");
+        $done();
+        return;
     }
 
     RISK = loadRisk(prefsHandle.cookie);
 
     // 0) 先尝试无感续期（有 wskey 时，每 12h 最多一次）
     await maybeRefreshCookie(false);
-    syncAccountFromPrefs(account);
 
-    // 1) 查询；失败时用 islogin 判定真假失效（thor 走 Web 票据，不适用 islogin）
+    // 1) 查询；失败时用 islogin 判定真假失效
     let s0 = await queryState();
     let loginBad = s0.loginError || s0.score === undefined;
     if (loginBad) {
-        if (isThorAccount()) {
+        const isLogin = await checkIsLogin();
+        if (isLogin === true) {
+            // islogin 正常，说明是接口/风控波动，再查一次
             s0 = await queryState();
             loginBad = s0.loginError || s0.score === undefined;
-        } else {
-            const isLogin = await checkIsLogin();
-            if (isLogin === true) {
+        } else if (isLogin === false) {
+            const rr = await maybeRefreshCookie(true);
+            if (rr.ok) {
                 s0 = await queryState();
                 loginBad = s0.loginError || s0.score === undefined;
-            } else if (isLogin === false) {
-                const rr = await maybeRefreshCookie(true);
-                if (rr.ok) {
-                    s0 = await queryState();
-                    loginBad = s0.loginError || s0.score === undefined;
-                }
             }
         }
     }
 
     if (!s0.list || !s0.list.length) {
         if (loginBad) {
-            $notify("京东家居馆❗️ · " + pin, "cookie 已失效",
-                "islogin 判定未登录；请重新扫码或打开京东 App 抓一次" +
+            $notify("京东家居馆❗️", "cookie 已失效",
+                "islogin 判定未登录；请打开京东 App 家居馆活动页重新抓一次 cookie" +
                 (s0.mainMsg ? "\n" + s0.mainMsg : ""));
         } else {
-            $notify("京东家居馆❗️ · " + pin, "查询任务失败",
+            $notify("京东家居馆❗️", "查询任务失败",
                 "登录态正常，可能是接口变动/风控拦截，稍后重试" +
                 (s0.taskMsg ? "\n" + s0.taskMsg : ""));
         }
-        syncAccountFromPrefs(account);
-        return { ok: false, pin: pin, lines: taskLines, loginBad: loginBad };
+        $done();
+        return;
     }
 
-    console.log("[jd_jjg] " + pin + " 积分=" + s0.score + " 任务数=" + s0.list.length);
+    console.log("[jd_jjg] 积分=" + s0.score + " 任务数=" + s0.list.length);
 
     const SKIP = { 2: "邀请助力", 6: "下单任务", 30: "实物兑换" };
     let browseCount = 0;
@@ -950,59 +732,10 @@ async function runAccount(account) {
     const diff = (typeof s0.score === "number" && typeof s1.score === "number") ? s1.score - s0.score : 0;
     const scoreText = (typeof s0.score === "number" ? s0.score : "?") + " → " + (typeof s1.score === "number" ? s1.score : "?");
     const summary = taskLines.slice(0, 4).join("\n");
-    console.log("[jd_jjg] " + pin + " 结果: " + taskLines.join(" | "));
-    $notify("京东家居馆 · " + pin + (diff > 0 ? " +" + diff + "积分 🎉" : ""),
+    console.log("[jd_jjg] 结果: " + taskLines.join(" | "));
+    $notify("京东家居馆" + (diff > 0 ? " +" + diff + "积分 🎉" : ""),
         "积分 " + scoreText + "  已完成 " + doneCount + " 项",
         summary.length ? summary : "本轮无可做任务");
-
-    syncAccountFromPrefs(account);
-    return { ok: true, pin: pin, s0: s0, s1: s1, lines: taskLines, doneCount: doneCount, diff: diff };
-}
-
-// ---------------- 主流程 ----------------
-
-async function main() {
-    const loaded = await loadAccounts();
-    const accounts = loaded.accounts || [];
-
-    if (!accounts.length) {
-        $notify("京东家居馆❗️", "没有可用账号",
-            loaded.error ? "同步服务不可用且本地无缓存" :
-            "请先在 Mac 扫码登录，或配置 jd_jjg_accounts_url");
-        $done();
-        return;
-    }
-
-    console.log("[jd_jjg] 账号来源=" + loaded.source + " 数量=" + accounts.length +
-        (loaded.error ? " 错误=" + loaded.error : ""));
-
-    const total = accounts.length;
-    let cursor = Number($prefs.valueForKey(CURSOR_KEY) || 0) % total;
-    let processed = 0;
-
-    for (let i = 0; i < total; i++) {
-        if (!budgetOk()) { console.log("[jd_jjg] 时间预算用尽，停止本轮"); break; }
-        if (processed >= MAX_ACCOUNTS_PER_RUN) break;
-
-        const idx = (cursor + i) % total;
-        const a = accounts[idx];
-        console.log("[jd_jjg] 开始账号 " + (a.pin || idx) + " (" + (processed + 1) + "/" + Math.min(total, MAX_ACCOUNTS_PER_RUN) + ")");
-
-        await runAccount(a);
-        processed++;
-
-        saveAccount(a);
-        await reportAccount(a);
-        await sleep(3000 + Math.floor(Math.random() * 2000));
-    }
-
-    if (processed > 0) {
-        $prefs.setValueForKey(String((cursor + processed) % total), CURSOR_KEY);
-    }
-    if (processed < total) {
-        $notify("京东家居馆", "本轮完成 " + processed + "/" + total + " 个账号",
-            "剩余账号下轮自动继续（每轮最多 " + MAX_ACCOUNTS_PER_RUN + " 个）");
-    }
     $done();
 }
 

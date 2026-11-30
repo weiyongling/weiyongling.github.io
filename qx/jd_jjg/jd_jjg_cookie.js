@@ -20,7 +20,6 @@
  */
 
 const KEY = "jd_jjg_cookie_v1";
-const MULTI_KEY = "jd_jjg_cookies_by_pin_v1";
 const HOSTS = ["api.m.jd.com", "im-x.jd.com", "im-x.m.jd.com"];
 
 function pick(headers, name) {
@@ -58,16 +57,6 @@ function sameBase(oldCap, base) {
         if (String(oldCap[fields[i]] || "") !== String(base[fields[i]] || "")) return false;
     }
     return true;
-}
-
-// 多账号：按 pin 保存一份，供任务脚本按账号合并 wskey
-function saveMulti(capture) {
-    const pin = cookieVal(capture.cookie || "", "pt_pin") || capture.pin || "";
-    if (!pin) return;
-    let map = {};
-    try { map = JSON.parse($prefs.valueForKey(MULTI_KEY) || "{}") || {}; } catch (e) { map = {}; }
-    map[pin] = Object.assign({}, capture, { pin: pin });
-    $prefs.setValueForKey(JSON.stringify(map), MULTI_KEY);
 }
 
 function main() {
@@ -116,13 +105,11 @@ function main() {
             if (sameBase(oldCap, base)) { $done(); return; }
 
             const capture = Object.assign({}, base, {
-                pin: ptPin,
                 refreshed_at: oldCap.refreshed_at || 0,
                 captured_at: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
                 captured_at_ts: Date.now()
             });
             $prefs.setValueForKey(JSON.stringify(capture), KEY);
-            saveMulti(capture);
 
             if (ptKey !== oldKey) {
                 $notify("京东家居馆", "cookie 获取成功✅",
@@ -138,37 +125,26 @@ function main() {
 
         // 情况二：im-x 等请求只带 wskey（可能还有 pt_pin），合并进已存 cookie
         if (wskey) {
-            let pin = ptPin;
-            if (!pin) {
-                // 多账号时不能猜：没有 pt_pin 就跳过，避免把 A 的 wskey 写到 B 身上
-                let map = {};
-                try { map = JSON.parse($prefs.valueForKey(MULTI_KEY) || "{}") || {}; } catch (e) { map = {}; }
-                const keys = Object.keys(map);
-                if (keys.length === 1) pin = keys[0];
-            }
-            if (!pin) {
-                console.log("[jd_jjg_cookie] im-x 请求无 pt_pin，跳过");
-                $done();
-                return;
-            }
+            const pin = ptPin || cookieVal(oldCap.cookie || "", "pt_pin");
             let newCookie = oldCap.cookie || "";
             if (newCookie) {
                 newCookie = replaceCookie(newCookie, "wskey", wskey);
-            } else {
+            } else if (pin) {
                 newCookie = "pt_pin=" + pin + "; wskey=" + wskey + ";";
+            } else {
+                $done();
+                return;
             }
 
             const base = Object.assign({ cookie: newCookie }, dev, { wskey: wskey });
             if (sameBase(oldCap, base)) { $done(); return; }
 
             const capture = Object.assign({}, base, {
-                pin: pin,
                 refreshed_at: oldCap.refreshed_at || 0,
                 captured_at: new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }),
                 captured_at_ts: Date.now()
             });
             $prefs.setValueForKey(JSON.stringify(capture), KEY);
-            saveMulti(capture);
 
             if (!oldCap.wskey) {
                 $notify("京东家居馆", "wskey 获取成功✅", "已开启 pt_key 无感续期");
