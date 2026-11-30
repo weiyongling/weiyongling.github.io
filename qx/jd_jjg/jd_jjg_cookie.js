@@ -138,15 +138,24 @@ function main() {
 
         // 情况二：im-x 等请求只带 wskey（可能还有 pt_pin），合并进已存 cookie
         if (wskey) {
-            const pin = ptPin || cookieVal(oldCap.cookie || "", "pt_pin");
+            let pin = ptPin;
+            if (!pin) {
+                // 多账号时不能猜：没有 pt_pin 就跳过，避免把 A 的 wskey 写到 B 身上
+                let map = {};
+                try { map = JSON.parse($prefs.valueForKey(MULTI_KEY) || "{}") || {}; } catch (e) { map = {}; }
+                const keys = Object.keys(map);
+                if (keys.length === 1) pin = keys[0];
+            }
+            if (!pin) {
+                console.log("[jd_jjg_cookie] im-x 请求无 pt_pin，跳过");
+                $done();
+                return;
+            }
             let newCookie = oldCap.cookie || "";
             if (newCookie) {
                 newCookie = replaceCookie(newCookie, "wskey", wskey);
-            } else if (pin) {
-                newCookie = "pt_pin=" + pin + "; wskey=" + wskey + ";";
             } else {
-                $done();
-                return;
+                newCookie = "pt_pin=" + pin + "; wskey=" + wskey + ";";
             }
 
             const base = Object.assign({ cookie: newCookie }, dev, { wskey: wskey });
