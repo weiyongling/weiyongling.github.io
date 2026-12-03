@@ -14,6 +14,7 @@
 # （genToken + appjmp），实现无感续期；wskey 本身失效或被风控时仍会通知重抓。
 # 可选：把最新抓包的 jdkey/shshshfpb/jmafinger/shshshfpa 写入持久化键
 #       jd_jjg_risk_v1（JSON），可覆盖脚本内置的兜底指纹。
+# 可选（推荐）：开启下面的 cactus.jd.com 抓取，浏览任务会用最新捕获到的风控模板上报。
 
 [rewrite_local]
 # cookie 抓取: 拦截京东 App 发出的 api.m.jd.com 请求（风控上报也带完整登录 Cookie），存入持久化
@@ -21,10 +22,12 @@
 # wskey 抓取: 京东 App 的 im-x 请求通常带 wskey；不需要自动续期可删掉下面两行
 ^https?:\/\/im-x\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
 ^https?:\/\/im-x\.m\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
+# 风控行为模板抓取: 抓 cactus.jd.com/behavior_report 的 data，解码后存 jd_jjg_behavior_v1
+^https?:\/\/cactus\.jd\.com\/behavior_report url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_behavior.js
 
 [task_local]
 ; 京东家居馆自动做任务（09:40 / 19:40 各一次；接口幂等，已完成的任务自动跳过）
 40 9,19 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_task.js, tag=京东家居馆做任务, enabled=true
 
 [MITM]
-hostname = api.m.jd.com, im-x.jd.com, im-x.m.jd.com
+hostname = api.m.jd.com, im-x.jd.com, im-x.m.jd.com, cactus.jd.com

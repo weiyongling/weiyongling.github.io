@@ -10,13 +10,22 @@
  *     - 签到:     type=13(SIGN_IN), actionType=0, itemId 取 ext.sign.itemId
  *   类型规则: 邀请(2)/下单(6)/兑换(30) 一律跳过
  *
- * 2026-11 修订（本次）:
+ * 2026-11 修订:
  *   1. RISK 指纹不再写死：优先从 cookie / 持久化 jd_jjg_risk_v1 读取，缺失才用兜底值；
  *      会话内 sid/temp/ll/时间戳等每次随机，降低固定指纹被风控的概率。
  *   2. 增加单次运行总时长预算 + 浏览轮数上限，避免任务跑太久被 QX 截断。
  *   3. btoaUrl 改为完整 UTF-8 base64，非 ASCII 跳转链不再算错。
  *   4. 登录失效改用 islogin 接口 + 业务错误码判定，区分“真失效”和“接口/风控失败”。
  *   5. 新增 wskey -> pt_key 无感续期（genToken + appjmp），续期成功自动改写本地 cookie。
+ *
+ * 2026-12 修订（本次，针对浏览类任务不自动完成）:
+ *   1. UA 对齐 App 16.1.90，并用抓到的设备指纹 ep（cipher/hdid）动态刷新 ts。
+ *   2. 接入 cactus.jd.com/behavior_report 风控行为上报：页面 SDK 是「明文 JSON
+ *      整体 XOR 0x05 → URL encode」，脚本复用设备指纹/JS Token、刷新时间戳后上报，
+ *      让风控看到真实的页面浏览行为。
+ *   3. 浏览任务顺序改为「先领取 → 再进页面停留 → 再完成」，倒计时从进页面开始，
+ *      原顺序先开页再领取会导致停留时间不被计入。
+ *   4. 完成任务失败重试一次；打印完整任务清单（名称/type/extraType/进度）便于定位。
  *
  * 前置: 用 jd_jjg_cookie.js 重写抓一次 cookie（键 jd_jjg_cookie_v1）
  * 配置: [task_local] 建议一天跑多于一次（幂等，已完成的任务自动跳过）
@@ -28,6 +37,14 @@ const ACTIVITY_ID = "4";
 const PROJ_DOTASK = "8HoEASbP7wrRmmLitaDHK1LJEWf";
 const PROJ_SIGN = "2e6bqfSg5RhoFXpJC7NmLS6yojHb";
 
+// 家居馆活动页（风控行为上报的 Referer / 首页浏览任务用）
+const ACTIVITY_URL = "https://pro.m.jd.com/mall/active/4SitPQagKibGQK1HX7J83sroHj5x/index.html";
+// 风控行为上报模板（cactus.jd.com/behavior_report 明文 JSON）。
+// 页面 SDK 上报时会整体 XOR 0x05 再 URL-encode；这里保存明文，运行时刷新时间戳再编码。
+// 可用持久化键 jd_jjg_behavior_v1 覆盖（保存同样结构的明文 JSON）。
+const BEHAVIOR_KEY = "jd_jjg_behavior_v1";
+const BEHAVIOR_TEMPLATE_JSON = "{\"kmC\":[],\"kmMD\":[],\"kmMM\":[],\"kmMMkd\":[],\"kmMMku\":[],\"kmTS\":[\"IMG,2417,108,671,y\",\"IMG,9545,104,739,y\"],\"kmTM\":[\"IMG,2456,108,668,y\",\"IMG,2476,108,662,y\",\"IMG,2491,107,654,y\",\"IMG,2506,106,642,y\",\"IMG,2522,102,618,y\",\"IMG,2540,101,621,y\",\"IMG,2554,99,628,y\",\"IMG,2563,98,628,y\",\"IMG,2571,97,629,y\",\"IMG,2587,96,629,y\",\"IMG,2596,96,630,y\",\"IMG,2604,95,630,y\",\"IMG,2613,94,631,y\",\"IMG,2630,92,630,y\",\"IMG,2648,90,629,y\",\"IMG,2664,89,628,y\",\"IMG,2681,87,629,y\",\"IMG,2697,86,628,y\",\"IMG,2720,85,629,y\",\"IMG,2746,84,629,y\",\"IMG,2762,84,629,y\",\"IMG,2781,83,630,y\",\"IMG,2797,83,630,y\",\"IMG,2813,83,631,y\",\"IMG,2830,82,631,y\",\"IMG,2849,82,630,y\",\"IMG,2862,82,631,y\",\"IMG,2879,82,631,y\",\"IMG,2896,81,630,y\",\"IMG,2913,81,631,y\",\"IMG,3005,80,631,y\",\"IMG,9591,100,728,y\",\"IMG,9607,101,727,y\",\"IMG,9706,82,715,y\",\"IMG,9805,64,716,y\",\"IMG,9907,50,716,y\",\"IMG,10007,39,716,y\"],\"kmI\":[],\"kmMC\":\"\",\"kmMCF\":\"\",\"initTs\":1796269559767,\"reTs\":1796269571775,\"kmTEC\":39,\"kmIEC\":58,\"wc\":0,\"wd\":0,\"l\":\"zh-CN\",\"ls\":\"zh-CN\",\"ml\":2,\"pl\":5,\"ua\":\"jdapp;iPhone;16.1.90;;;M/5.0;appBuild/171240;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;ep/%7B%22ciphertype%22%3A5%2C%22cipher%22%3A%7B%22ud%22%3A%22EJCmZNLwDNczYtCnEJO4ZNrrYtO3CNSyDJGzC2UzCNUzDzC0CWSnYq%3D%3D%22%2C%22sv%22%3A%22CtYkDs4y%22%2C%22iad%22%3A%22%22%7D%2C%22ts%22%3A1796269557%2C%22hdid%22%3A%22JM9F1ywUPwflvMIpYPok0tt5k9kW4ArJEU3lfLhxBqw%3D%22%2C%22version%22%3A%221.0.3%22%2C%22appname%22%3A%22com.360buy.jdmobile%22%2C%22ridx%22%3A-1%7D;Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;\",\"pp\":{\"p1\":\"jd_jZqHNzAoJQGr\"},\"webglFp\":\"fa994290ccc9643f07f9eb17ddcabb6c\",\"extend\":{\"wd\":0,\"l\":0,\"ls\":5,\"wk\":0,\"bu3\":59,\"bu4\":0,\"bu5\":0,\"bu6\":31,\"bu7\":0,\"bu8\":0,\"bu9\":0,\"bu12\":-8,\"uuid\":\"1796089215851604171668\",\"memory\":-1,\"vendor\":\"Apple Computer, Inc.\",\"promise\":0,\"connection\":0,\"notjdip\":\"\",\"winkeynum\":467,\"scripttagnum\":66,\"winkey\":\"h5ExtraPerfDataCb,getComputedStyle,webkitRequestAnimationFrame,$preload,captureEvents,status,collectConfig,jdmataData,ifloorRenderTime,isStatic,postMessage,siteId,iOpenJsonp,createImageBitmap,__sgm__oldFetch,atobFill,getJsToken,outerWidth,ihubFloorModuleRegistered,babel\",\"wur\":\"Apple GPU\",\"position\":0,\"v\":\"20260818\",\"eidfrom\":3,\"paste\":\"\",\"msg\":\"\",\"historyfailed\":\"{}\"},\"pp1\":\"\",\"bu1\":\"_$fV@https://storage.360buyimg.com/webcontainer/main/js-security-v3-rac.js:7:2312\",\"canvas\":\"625adfdb8bbe99819c07ef706577a30e\",\"ccn\":4,\"lsc\":1,\"ssc\":1,\"csc\":1,\"tz\":\"Asia/Shanghai\",\"pld\":\"PDF Viewer,Chrome PDF Viewer,Chromium PDF Viewer,Microsoft Edge PDF Viewer,WebKit built-in PDF\",\"notjd\":\"\",\"extension\":\"\",\"eidfrom\":3,\"eid\":\"UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQ\",\"jsToken\":\"jdd03UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQAAAANCHIA433IAAAAADDZESSBMVMZSNMX\",\"num\":2,\"labels\":[{\"t\":1796269562153,\"e\":3600,\"v\":\"F4\"}],\"plabel\":{\"t\":1796269526667,\"e\":3600,\"v\":\"xjjxjVAELV\"},\"glabels\":[],\"random\":\"W0zl6nKRgRZU\"}";
+
 // ---- 运行预算（防 QX 单任务超时）----
 const START_TS = Date.now();
 const MAX_RUNTIME_MS = 8 * 60 * 1000;   // 单次总时长上限 8 分钟
@@ -35,7 +52,21 @@ const MAX_BROWSE_ROUNDS = 12;           // 单账号最多完成 12 轮浏览
 const SESSION_GAP_MS = 600;             // 风控会话各请求间隔
 const REFRESH_INTERVAL_MS = 12 * 3600 * 1000; // wskey 续期最小间隔 12h
 
-const UA = "jdapp;iPhone;16.1.83;;;M/5.0;appBuild/171204;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;";
+// 2026-12: 与京东 App 16.1.90 对齐。UA 里的 ep 是设备指纹 token，ts 每次运行刷新，
+// 避免沿用旧 ts 被风控直接判无效。cipher/hdid 取自本机抓包，换设备需重新抓。
+const EP_JSON = {"ciphertype":5,"cipher":{"ud":"EJCmZNLwDNczYtCnEJO4ZNrrYtO3CNSyDJGzC2UzCNUzDzC0CWSnYq==","sv":"CtYkDs4y","iad":""},"ts":0,"hdid":"JM9F1ywUPwflvMIpYPok0tt5k9kW4ArJEU3lfLhxBqw=","version":"1.0.3","appname":"com.360buy.jdmobile","ridx":-1};
+const UA_HEAD = "jdapp;iPhone;16.1.90;;;M/5.0;appBuild/171240;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;ep/";
+const UA_TAIL = ";Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;";
+let UA = UA_HEAD + "{}" + UA_TAIL;
+
+function buildUA() {
+    const ep = {};
+    for (const k in EP_JSON) ep[k] = EP_JSON[k];
+    ep.ts = Math.floor(Date.now() / 1000);
+    UA = UA_HEAD + encodeURIComponent(JSON.stringify(ep)) + UA_TAIL;
+    return UA;
+}
+
 const UA_ANDROID = "jdapp;android;11.1.4;;;appBuild/98176;ef/1;Mozilla/5.0 (Linux; Android 12; M2102K1C Build/SKQ1.220303.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/97.0.4692.98 Mobile Safari/537.36";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms + Math.floor(Math.random() * 600)));
@@ -100,6 +131,54 @@ function screenInfo() {
     const w = parseInt(m[0], 10) || 390;
     const h = parseInt(m[1], 10) || 844;
     return { w: w, h: h, out: w + "," + h };
+}
+
+// ---------------- 风控行为上报 (cactus.jd.com/behavior_report) ----------------
+// 抓包明文是 JSON，页面 SDK 先整体 XOR 0x05，再 encodeURIComponent 作为 data 提交。
+// 这里复用抓到的设备指纹/JS Token，仅把页内时间戳刷新为当前时间，模拟“刚浏览完页面”。
+function encodeBehavior(obj) {
+    const s = JSON.stringify(obj);
+    let out = "";
+    for (let i = 0; i < s.length; i++) out += String.fromCharCode(s.charCodeAt(i) ^ 5);
+    return encodeURIComponent(out);
+}
+
+async function behaviorReport() {
+    let tpl;
+    try {
+        tpl = JSON.parse($prefs.valueForKey(BEHAVIOR_KEY) || BEHAVIOR_TEMPLATE_JSON);
+    } catch (e) {
+        try { tpl = JSON.parse(BEHAVIOR_TEMPLATE_JSON); } catch (e2) { return null; }
+    }
+    if (!tpl || typeof tpl !== "object") return null;
+
+    const now = Date.now();
+    const dwell = 12000 + Math.floor(Math.random() * 6000); // 页面停留 12~18s 再上报
+    tpl.reTs = now;
+    tpl.initTs = now - dwell;
+    tpl.ua = UA;
+    if (Array.isArray(tpl.labels)) for (const l of tpl.labels) if (l) l.t = now - dwell + 2000;
+    if (tpl.plabel) tpl.plabel.t = now - dwell - 2000;
+    tpl.random = randStr(12);
+
+    const r = await fetchWithTimeout({
+        url: "https://cactus.jd.com/behavior_report",
+        method: "POST",
+        headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Origin": "https://pro.m.jd.com",
+            "Referer": ACTIVITY_URL,
+            "Accept": "application/json",
+            "User-Agent": UA
+        },
+        body: "data=" + encodeBehavior(tpl)
+    }, 20000);
+    let j = null;
+    try { j = JSON.parse(r.body); } catch (e) { }
+    const ok = !!(j && j.status === 200);
+    console.log("[jd_jjg] behavior_report " + (ok ? "OK" : "失败") +
+        (j ? " status=" + j.status + " rFlag=" + JSON.stringify(j.data && j.data.rFlag) : " 无响应"));
+    return r;
 }
 
 // ---------------- base64 / MD5 / genToken 签名（wskey 续期用）----------------
@@ -427,15 +506,17 @@ function openPage(url) {
         headers: {
             "user-agent": UA,
             Cookie: prefsHandle.cookie,
-            referer: "https://pro.m.jd.com/mall/active/4SitPQagKibGQK1HX7J83sroHj5x/index.html"
+            referer: ACTIVITY_URL
         }
     }, 20000);
 }
 
-// 建立风控会话（打开页面 + 三个风控请求）
+// 建立风控会话（打开页面 + 行为上报 + 三个风控请求）
 async function establishSession(itemUrl) {
     try {
         await openPage(itemUrl);
+        await sleep(1200);
+        await behaviorReport();
         await sleep(SESSION_GAP_MS);
 
         await riskPost("getPageConfig", "risk_h5_info", {
@@ -599,6 +680,8 @@ async function main() {
     }
 
     RISK = loadRisk(prefsHandle.cookie);
+    buildUA();
+    console.log("[jd_jjg] UA=" + UA.slice(0, 60) + "...");
 
     // 0) 先尝试无感续期（有 wskey 时，每 12h 最多一次）
     await maybeRefreshCookie(false);
@@ -636,6 +719,11 @@ async function main() {
     }
 
     console.log("[jd_jjg] 积分=" + s0.score + " 任务数=" + s0.list.length);
+    for (const t0 of s0.list) {
+        console.log("[jd_jjg] 任务[" + t0.assignmentName + "] type=" + t0.assignmentType +
+            " extraType=" + ((t0.ext && t0.ext.extraType) || "-") +
+            " 完成=" + !!t0.completionFlag + " 次数=" + (t0.completionCnt || 0) + "/" + (t0.assignmentTimesLimit || 1));
+    }
 
     const SKIP = { 2: "邀请助力", 6: "下单任务", 30: "实物兑换" };
     let browseCount = 0;
@@ -666,6 +754,13 @@ async function main() {
 
         // 首页访问/自定义类任务 (assignmentType=0, 请求 type=11=CUSTOMIZE)
         if (t.assignmentType === 0) {
+            // 首页访问现在也要有真实浏览行为，先打开活动页并上报一次
+            if (budgetOk()) {
+                await openPage(ACTIVITY_URL);
+                await sleep(1500);
+                await behaviorReport();
+                await sleep(SESSION_GAP_MS);
+            }
             const r0 = await doTask(id, 11, "", PROJ_DOTASK, 0);
             taskLines.push("首页访问[" + t.assignmentName + "] " + describe(r0.json));
             await sleep(1500);
@@ -686,7 +781,7 @@ async function main() {
         // 浏览任务 (assignmentType=1, shoppingActivity)
         if (t.assignmentType === 1 && t.ext && t.ext.extraType === "shoppingActivity") {
             const items = (t.ext.shoppingActivity || []);
-            const waitMs = ((t.ext.waitDuration || 10) + 1.5) * 1000;
+            const waitMs = ((t.ext.waitDuration || 10) + 2) * 1000;
             let done = t.completionCnt || 0;
             let stop = false;
 
@@ -699,10 +794,7 @@ async function main() {
                 const it = items[round % items.length];
                 const jump = it.url || "";
 
-                // 0) 建立风控会话（新玩法必需）
-                await establishSession(jump);
-
-                // 1) 领取（actionType=1，需要 ext:{jumpUrl} + 顶层 jumpUrl）
+                // 1) 先领取（actionType=1，需要 ext:{jumpUrl} + 顶层 jumpUrl）
                 const r1 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 1, { ext: { jumpUrl: jump }, jumpUrl: jump });
                 const j1 = r1.json || {};
                 if (j1.code === 103 || (j1.msg || "").indexOf("已完成") >= 0) {
@@ -711,11 +803,18 @@ async function main() {
                     break;
                 }
 
+                // 2) 领取后再进页面停留：倒计时从“进页面”开始，顺序反了不计时
+                await establishSession(jump);
                 await sleep(waitMs);
 
-                // 2) 完成（actionType=0）
-                const r2 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 0);
-                const j2 = r2.json || {};
+                // 3) 完成（actionType=0），失败重试一次再放弃
+                let j2 = {};
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    const r2 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 0);
+                    j2 = r2.json || {};
+                    if (j2.code === 0) break;
+                    await sleep(2500 + Math.floor(Math.random() * 1200));
+                }
                 if (j2.code === 0) done++;
                 taskLines.push("浏览[" + (it.title || t.assignmentName) + "] " + describe(j2));
                 if (j2.code === 107 || j2.code === 100001) { stop = true; break; }
