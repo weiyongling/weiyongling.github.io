@@ -17,10 +17,23 @@
  *     这种“半份 cookie”会合并进已存记录，不会覆盖 pt_key
  *   - 保存 screen，供风控会话使用
  *   - 仅在 pt_key / wskey 变化时通知，避免每次请求都弹通知
+ *
+ * 2026-12 修订:
+ *   - 只抓家居馆活动请求（URL 带 appid=home-marketing 或 functionId=jjg_），
+ *     不再一打开 App 就拦截并抓取所有 api.m.jd.com 请求
  */
 
 const KEY = "jd_jjg_cookie_v1";
 const HOSTS = ["api.m.jd.com", "im-x.jd.com", "im-x.m.jd.com"];
+
+// 只有进入家居馆活动（appid=home-marketing / functionId=jjg_*）才抓 cookie，
+// 避免一打开 App 就拦截所有 api.m.jd.com 请求。
+function isJjgRequest(url) {
+    if (url.indexOf("api.m.jd.com") >= 0) {
+        return url.indexOf("functionId=jjg_") >= 0 || url.indexOf("appid=home-marketing") >= 0;
+    }
+    return true; // im-x 仅用于补 wskey，URL 里没有活动标识
+}
 
 function pick(headers, name) {
     return headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()];
@@ -64,6 +77,7 @@ function main() {
         if (typeof $request === "undefined" || !$request || !$request.url) { $done(); return; }
         const url = $request.url;
         if (!HOSTS.some(h => url.indexOf(h) >= 0)) { $done(); return; }
+        if (!isJjgRequest(url)) { $done(); return; }
 
         const headers = $request.headers || {};
         const rawCookie = pick(headers, "Cookie") || "";

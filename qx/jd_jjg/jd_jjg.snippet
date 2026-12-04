@@ -17,11 +17,12 @@
 # 可选（推荐）：开启下面的 cactus.jd.com 抓取，浏览任务会用最新捕获到的风控模板上报。
 
 [rewrite_local]
-# cookie 抓取: 拦截京东 App 发出的 api.m.jd.com 请求（风控上报也带完整登录 Cookie），存入持久化
-^https?:\/\/api\.m\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
-# wskey 抓取: 京东 App 的 im-x 请求通常带 wskey；不需要自动续期可删掉下面两行
-^https?:\/\/im-x\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
-^https?:\/\/im-x\.m\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
+# cookie 抓取: 只匹配家居馆活动请求（appid=home-marketing / functionId=jjg_），
+# 不再一打开 App 就拦截所有 api.m.jd.com 请求
+^https?:\/\/api\.m\.jd\.com\/.*(appid=home-marketing|functionId=jjg_) url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
+# 可选: im-x 请求带 wskey，用于 pt_key 无感续期；它会拦所有 IM 流量，嫌打扰就保持注释
+# ^https?:\/\/im-x\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
+# ^https?:\/\/im-x\.m\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
 # 风控行为模板抓取: 抓 cactus.jd.com/behavior_report 的 data，解码后存 jd_jjg_behavior_v1
 ^https?:\/\/cactus\.jd\.com\/behavior_report url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_behavior.js
 

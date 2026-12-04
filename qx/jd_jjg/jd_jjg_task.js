@@ -25,7 +25,9 @@
  *      让风控看到真实的页面浏览行为。
  *   3. 浏览任务顺序改为「先领取 → 再进页面停留 → 再完成」，倒计时从进页面开始，
  *      原顺序先开页再领取会导致停留时间不被计入。
- *   4. 完成任务失败重试一次；打印完整任务清单（名称/type/extraType/进度）便于定位。
+ *   4. 浏览任务按子项 ext.shoppingActivity[].status 挑选未做项（status=1），
+ *      不再用 items[completionCnt] 盲取；否则会撞到已做子项返回 104。
+ *   5. 完成任务失败重试一次；打印完整任务清单（名称/type/extraType/进度）便于定位。
  *
  * 前置: 用 jd_jjg_cookie.js 重写抓一次 cookie（键 jd_jjg_cookie_v1）
  * 配置: [task_local] 建议一天跑多于一次（幂等，已完成的任务自动跳过）
@@ -43,7 +45,7 @@ const ACTIVITY_URL = "https://pro.m.jd.com/mall/active/4SitPQagKibGQK1HX7J83sroH
 // 页面 SDK 上报时会整体 XOR 0x05 再 URL-encode；这里保存明文，运行时刷新时间戳再编码。
 // 可用持久化键 jd_jjg_behavior_v1 覆盖（保存同样结构的明文 JSON）。
 const BEHAVIOR_KEY = "jd_jjg_behavior_v1";
-const BEHAVIOR_TEMPLATE_JSON = "{\"kmC\":[],\"kmMD\":[],\"kmMM\":[],\"kmMMkd\":[],\"kmMMku\":[],\"kmTS\":[\"IMG,2417,108,671,y\",\"IMG,9545,104,739,y\"],\"kmTM\":[\"IMG,2456,108,668,y\",\"IMG,2476,108,662,y\",\"IMG,2491,107,654,y\",\"IMG,2506,106,642,y\",\"IMG,2522,102,618,y\",\"IMG,2540,101,621,y\",\"IMG,2554,99,628,y\",\"IMG,2563,98,628,y\",\"IMG,2571,97,629,y\",\"IMG,2587,96,629,y\",\"IMG,2596,96,630,y\",\"IMG,2604,95,630,y\",\"IMG,2613,94,631,y\",\"IMG,2630,92,630,y\",\"IMG,2648,90,629,y\",\"IMG,2664,89,628,y\",\"IMG,2681,87,629,y\",\"IMG,2697,86,628,y\",\"IMG,2720,85,629,y\",\"IMG,2746,84,629,y\",\"IMG,2762,84,629,y\",\"IMG,2781,83,630,y\",\"IMG,2797,83,630,y\",\"IMG,2813,83,631,y\",\"IMG,2830,82,631,y\",\"IMG,2849,82,630,y\",\"IMG,2862,82,631,y\",\"IMG,2879,82,631,y\",\"IMG,2896,81,630,y\",\"IMG,2913,81,631,y\",\"IMG,3005,80,631,y\",\"IMG,9591,100,728,y\",\"IMG,9607,101,727,y\",\"IMG,9706,82,715,y\",\"IMG,9805,64,716,y\",\"IMG,9907,50,716,y\",\"IMG,10007,39,716,y\"],\"kmI\":[],\"kmMC\":\"\",\"kmMCF\":\"\",\"initTs\":1796269559767,\"reTs\":1796269571775,\"kmTEC\":39,\"kmIEC\":58,\"wc\":0,\"wd\":0,\"l\":\"zh-CN\",\"ls\":\"zh-CN\",\"ml\":2,\"pl\":5,\"ua\":\"jdapp;iPhone;16.1.90;;;M/5.0;appBuild/171240;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;ep/%7B%22ciphertype%22%3A5%2C%22cipher%22%3A%7B%22ud%22%3A%22EJCmZNLwDNczYtCnEJO4ZNrrYtO3CNSyDJGzC2UzCNUzDzC0CWSnYq%3D%3D%22%2C%22sv%22%3A%22CtYkDs4y%22%2C%22iad%22%3A%22%22%7D%2C%22ts%22%3A1796269557%2C%22hdid%22%3A%22JM9F1ywUPwflvMIpYPok0tt5k9kW4ArJEU3lfLhxBqw%3D%22%2C%22version%22%3A%221.0.3%22%2C%22appname%22%3A%22com.360buy.jdmobile%22%2C%22ridx%22%3A-1%7D;Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;\",\"pp\":{\"p1\":\"jd_jZqHNzAoJQGr\"},\"webglFp\":\"fa994290ccc9643f07f9eb17ddcabb6c\",\"extend\":{\"wd\":0,\"l\":0,\"ls\":5,\"wk\":0,\"bu3\":59,\"bu4\":0,\"bu5\":0,\"bu6\":31,\"bu7\":0,\"bu8\":0,\"bu9\":0,\"bu12\":-8,\"uuid\":\"1796089215851604171668\",\"memory\":-1,\"vendor\":\"Apple Computer, Inc.\",\"promise\":0,\"connection\":0,\"notjdip\":\"\",\"winkeynum\":467,\"scripttagnum\":66,\"winkey\":\"h5ExtraPerfDataCb,getComputedStyle,webkitRequestAnimationFrame,$preload,captureEvents,status,collectConfig,jdmataData,ifloorRenderTime,isStatic,postMessage,siteId,iOpenJsonp,createImageBitmap,__sgm__oldFetch,atobFill,getJsToken,outerWidth,ihubFloorModuleRegistered,babel\",\"wur\":\"Apple GPU\",\"position\":0,\"v\":\"20260818\",\"eidfrom\":3,\"paste\":\"\",\"msg\":\"\",\"historyfailed\":\"{}\"},\"pp1\":\"\",\"bu1\":\"_$fV@https://storage.360buyimg.com/webcontainer/main/js-security-v3-rac.js:7:2312\",\"canvas\":\"625adfdb8bbe99819c07ef706577a30e\",\"ccn\":4,\"lsc\":1,\"ssc\":1,\"csc\":1,\"tz\":\"Asia/Shanghai\",\"pld\":\"PDF Viewer,Chrome PDF Viewer,Chromium PDF Viewer,Microsoft Edge PDF Viewer,WebKit built-in PDF\",\"notjd\":\"\",\"extension\":\"\",\"eidfrom\":3,\"eid\":\"UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQ\",\"jsToken\":\"jdd03UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQAAAANCHIA433IAAAAADDZESSBMVMZSNMX\",\"num\":2,\"labels\":[{\"t\":1796269562153,\"e\":3600,\"v\":\"F4\"}],\"plabel\":{\"t\":1796269526667,\"e\":3600,\"v\":\"xjjxjVAELV\"},\"glabels\":[],\"random\":\"W0zl6nKRgRZU\"}";
+const BEHAVIOR_TEMPLATE_JSON = "{\"kmC\":[],\"kmMD\":[],\"kmMM\":[],\"kmMMkd\":[],\"kmMMku\":[],\"kmTS\":[\"IMG,2417,108,671,y\",\"IMG,9545,104,739,y\"],\"kmTM\":[\"IMG,2456,108,668,y\",\"IMG,2476,108,662,y\",\"IMG,2491,107,654,y\",\"IMG,2506,106,642,y\",\"IMG,2522,102,618,y\",\"IMG,2540,101,621,y\",\"IMG,2554,99,628,y\",\"IMG,2563,98,628,y\",\"IMG,2571,97,629,y\",\"IMG,2587,96,629,y\",\"IMG,2596,96,630,y\",\"IMG,2604,95,630,y\",\"IMG,2613,94,631,y\",\"IMG,2630,92,630,y\",\"IMG,2648,90,629,y\",\"IMG,2664,89,628,y\",\"IMG,2681,87,629,y\",\"IMG,2697,86,628,y\",\"IMG,2720,85,629,y\",\"IMG,2746,84,629,y\",\"IMG,2762,84,629,y\",\"IMG,2781,83,630,y\",\"IMG,2797,83,630,y\",\"IMG,2813,83,631,y\",\"IMG,2830,82,631,y\",\"IMG,2849,82,630,y\",\"IMG,2862,82,631,y\",\"IMG,2879,82,631,y\",\"IMG,2896,81,630,y\",\"IMG,2913,81,631,y\",\"IMG,3005,80,631,y\",\"IMG,9591,100,728,y\",\"IMG,9607,101,727,y\",\"IMG,9706,82,715,y\",\"IMG,9805,64,716,y\",\"IMG,9907,50,716,y\",\"IMG,10007,39,716,y\"],\"kmI\":[],\"kmMC\":\"\",\"kmMCF\":\"\",\"initTs\":1796269559767,\"reTs\":1796269571775,\"kmTEC\":39,\"kmIEC\":58,\"wc\":0,\"wd\":0,\"l\":\"zh-CN\",\"ls\":\"zh-CN\",\"ml\":2,\"pl\":5,\"ua\":\"jdapp;iPhone;16.1.90;;;M/5.0;appBuild/171240;jdSupportDarkMode/0;lang/zh_CN;ctype/0;site/CN;ccy/CNY;elder/0;ef/1;ep/%7B%22ciphertype%22%3A5%2C%22cipher%22%3A%7B%22ud%22%3A%22EJCmZNLwDNczYtCnEJO4ZNrrYtO3CNSyDJGzC2UzCNUzDzC0CWSnYq%3D%3D%22%2C%22sv%22%3A%22CtYkDs4y%22%2C%22iad%22%3A%22%22%7D%2C%22ts%22%3A1796269557%2C%22hdid%22%3A%22JM9F1ywUPwflvMIpYPok0tt5k9kW4ArJEU3lfLhxBqw%3D%22%2C%22version%22%3A%221.0.3%22%2C%22appname%22%3A%22com.360buy.jdmobile%22%2C%22ridx%22%3A-1%7D;Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148;supportJDSHWK/1;\",\"pp\":{\"p1\":\"jd_jZqHNzAoJQGr\"},\"webglFp\":\"fa994290ccc9643f07f9eb17ddcabb6c\",\"extend\":{\"wd\":0,\"l\":0,\"ls\":5,\"wk\":0,\"bu3\":59,\"bu4\":0,\"bu5\":0,\"bu6\":31,\"bu7\":0,\"bu8\":0,\"bu9\":0,\"bu12\":-8,\"uuid\":\"1796089215851604171668\",\"memory\":-1,\"vendor\":\"Apple Computer, Inc.\",\"promise\":0,\"connection\":0,\"notjdip\":\"\",\"winkeynum\":467,\"scripttagnum\":66,\"winkey\":\"h5ExtraPerfDataCb,getComputedStyle,webkitRequestAnimationFrame,$preload,captureEvents,status,collectConfig,jdmataData,ifloorRenderTime,isStatic,postMessage,siteId,iOpenJsonp,createImageBitmap,__sgm__oldFetch,atobFill,getJsToken,outerWidth,ihubFloorModuleRegistered,babel\",\"wur\":\"Apple GPU\",\"position\":0,\"v\":\"20260818\",\"eidfrom\":3,\"paste\":\"\",\"msg\":\"\",\"historyfailed\":\"{}\"},\"pp1\":\"\",\"bu1\":\"_$fV@https://storage.360buyimg.com/webcontainer/main/js-security-v3-rac.js:7:2312\",\"canvas\":\"625adfdb8bbe99819c07ef706577a30e\",\"ccn\":4,\"lsc\":1,\"ssc\":1,\"csc\":1,\"tz\":\"Asia/Shanghai\",\"pld\":\"PDF Viewer,Chrome PDF Viewer,Chromium PDF Viewer,Microsoft Edge PDF Viewer,WebKit built-in PDF\",\"notjd\":\"\",\"extension\":\"\",\"eidfrom\":3,\"eid\":\"UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQ\",\"jsToken\":\"jdd03UF2KZ4EWWVAEJRVLS7SHL2GTDKP7T7QJBXHJKTSII74NBQZPXEEYEHDGZZUFEM5EKZJOCYML3QWOOWL7MITRJWKVVQAAAANCIED2CCAAAAAACPOUBK6WARUKCEX\",\"num\":2,\"labels\":[{\"t\":1796269562153,\"e\":3600,\"v\":\"F4\"}],\"plabel\":{\"t\":1796269526667,\"e\":3600,\"v\":\"xjjxjVAELV\"},\"glabels\":[],\"random\":\"W0zl6nKRgRZU\"}";
 
 // ---- 运行预算（防 QX 单任务超时）----
 const START_TS = Date.now();
@@ -403,7 +405,7 @@ async function maybeRefreshCookie(force) {
 
 const RISK_DEFAULT = {
     jdkey: "930d0f473b31918d8ab170225433e30537341b1b",
-    shshshfpb: "BApXW2fp978RAJUi8Jvyh1nv32iG-BVQmBiYpMXk59xJ1PdZfQozsgzLFlgr1GbdUYV3X-KjnsaxmcLg87_gPs9ojM1q0ryJ6woQ",
+    shshshfpb: "BApXWcjgPQsdAJUi8Jvyh1nv32iG-BVQmBiYpMXk89xJ1PdZfQozsgzLFlgr1GbdUYV3X-KjnsaxmcLg87_gPs9ojM1q0r0f7pJA",
     jmafinger: "JD0211d47dH8G5BfIiPT1794968476666071JBZ6wvm2Z-e2YEgZBJ7Apl4SjBeM_4tjgZ7Tl8LlOpP4Dpqs3cArhw18ZunmCi-d4rUpfE0vl0rfm34AKL2TDvFngDxwRITeRMM24nzT8XhSmBOTLAPRSy-ddJRUhum0g4d7dv~BApXW6sh978RDZaMftXzfJT9D2AeZkoI5FHV1HDRX9xJ1PdZfQozsgzLFlgr1GbdUYV3X-KjnsaxmcLg87_gPs9ojM1q0rzVwCN4",
     shshshfpa: "3fd3e6ac-d4bb-4f62-c93e-b35605c3e5fc-1764683656"
 };
@@ -781,43 +783,53 @@ async function main() {
         // 浏览任务 (assignmentType=1, shoppingActivity)
         if (t.assignmentType === 1 && t.ext && t.ext.extraType === "shoppingActivity") {
             const items = (t.ext.shoppingActivity || []);
+            const limit = Number(t.assignmentTimesLimit) || 1;
             const waitMs = ((t.ext.waitDuration || 10) + 2) * 1000;
-            let done = t.completionCnt || 0;
+            let done = Number(t.completionCnt) || 0;
             let stop = false;
 
-            for (let round = done; round < (t.assignmentTimesLimit || 1) && !stop; round++) {
+            // 关键: 服务端用子项 status 标记是否已浏览（1=未做, 2=已做）。
+            // 旧逻辑用 items[completionCnt] 取，会把已做项再提交一次，返回 104。
+            // 这里优先只挑 status=1 的未做项；没有状态字段时退回全部。
+            const pending = items.filter(x => x && x.status === 1);
+            let queue = (pending.length ? pending : items).slice();
+            let retries = 0;
+            const maxRetries = queue.length;
+
+            while (done < limit && queue.length && !stop) {
                 if (!budgetOk()) { taskLines.push("⏱️ 浏览任务超时提前结束"); break; }
                 if (browseCount >= MAX_BROWSE_ROUNDS) { taskLines.push("⏱️ 浏览轮数达上限，剩余任务下轮再做"); break; }
-                if (!items.length) break;
                 browseCount++;
 
-                const it = items[round % items.length];
+                const it = queue.shift();
                 const jump = it.url || "";
 
-                // 1) 先领取（actionType=1，需要 ext:{jumpUrl} + 顶层 jumpUrl）
+                // 1) 领取：104/103 = 这个子项已做过，换下一个
                 const r1 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 1, { ext: { jumpUrl: jump }, jumpUrl: jump });
                 const j1 = r1.json || {};
-                if (j1.code === 103 || (j1.msg || "").indexOf("已完成") >= 0) {
-                    taskLines.push("[" + t.assignmentName + "] 已完成✅");
-                    stop = true;
-                    break;
+                if (j1.code === 104 || j1.code === 103 || (j1.msg || "").indexOf("已完成") >= 0) {
+                    taskLines.push("浏览[" + (it.title || it.itemId) + "] 已做过，换下一个");
+                    continue;
                 }
 
                 // 2) 领取后再进页面停留：倒计时从“进页面”开始，顺序反了不计时
                 await establishSession(jump);
                 await sleep(waitMs);
 
-                // 3) 完成（actionType=0），失败重试一次再放弃
-                let j2 = {};
-                for (let attempt = 0; attempt < 2; attempt++) {
-                    const r2 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 0);
-                    j2 = r2.json || {};
-                    if (j2.code === 0) break;
-                    await sleep(2500 + Math.floor(Math.random() * 1200));
-                }
-                if (j2.code === 0) done++;
+                // 3) 完成（actionType=0）
+                const r2 = await doTask(id, 4, it.itemId, PROJ_DOTASK, 0);
+                const j2 = r2.json || {};
                 taskLines.push("浏览[" + (it.title || t.assignmentName) + "] " + describe(j2));
-                if (j2.code === 107 || j2.code === 100001) { stop = true; break; }
+
+                if (j2.code === 0) {
+                    done++;
+                } else if (j2.code === 104 || j2.code === 103) {
+                    // 服务端认为这个子项已做，换下一个
+                } else if (j2.code === 107 || j2.code === 100001) {
+                    stop = true;
+                } else if (retries++ < maxRetries) {
+                    queue.push(it); // 其他失败，稍后重试
+                }
                 await sleep(2000 + Math.floor(Math.random() * 1200));
             }
             continue;
