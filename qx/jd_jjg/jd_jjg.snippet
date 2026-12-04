@@ -5,30 +5,36 @@
 # 部署步骤:
 #   1. 重写面板「添加引用」导入本片段（或手动抄 [rewrite_local] 的一行）
 #   2. 定时任务面板手动添加: 40 9,19 * * * <jd_jjg_task.js 地址>, tag=京东家居馆做任务
-#   3. MITM 证书正常且开启 api.m.jd.com / im-x.jd.com
-#   4. 手机京东 App 打开「京东家居馆」活动页一次 → 等通知「cookie 获取成功✅」
+#   3. MITM 证书正常且开启 api.m.jd.com（cactus / im-x 按需）
+#   4. 手机京东 App 打开「京东家居馆」活动页一次（任务列表加载出来）
+#      → QX 日志出现 [jd_jjg_cookie] 已保存完整 cookie（默认不弹通知，嫌打扰可在脚本里开 NOTIFY）
 #   5. 在 QX 定时任务里点一下任务立即运行一次验证
 #
+# 只在进入家居馆活动时才抓 cookie（匹配 appid=home-marketing），
+# 不会一打开 App 就拦截所有 api.m.jd.com。
 # cookie 失效时任务会通知你重新抓取；任务幂等，重复运行不会重复领分。
 # 若抓到的 cookie 里带 wskey，jd_jjg_task.js 会每 12 小时用 wskey 换一次新的 pt_key
 # （genToken + appjmp），实现无感续期；wskey 本身失效或被风控时仍会通知重抓。
 # 可选：把最新抓包的 jdkey/shshshfpb/jmafinger/shshshfpa 写入持久化键
 #       jd_jjg_risk_v1（JSON），可覆盖脚本内置的兜底指纹。
-# 可选（推荐）：开启下面的 cactus.jd.com 抓取，浏览任务会用最新捕获到的风控模板上报。
+# 关于 cactus 行为模板抓取：默认关闭，避免首页/其它页面也触发拦截；内置模板已够用。
 
 [rewrite_local]
-# cookie 抓取: 只匹配家居馆活动请求（appid=home-marketing / functionId=jjg_），
+# cookie 抓取: 只匹配家居馆活动请求（appid=home-marketing），
 # 不再一打开 App 就拦截所有 api.m.jd.com 请求
-^https?:\/\/api\.m\.jd\.com\/.*(appid=home-marketing|functionId=jjg_) url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
+^https?:\/\/api\.m\.jd\.com\/.*appid=home-marketing url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
 # 可选: im-x 请求带 wskey，用于 pt_key 无感续期；它会拦所有 IM 流量，嫌打扰就保持注释
 # ^https?:\/\/im-x\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
 # ^https?:\/\/im-x\.m\.jd\.com\/ url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
-# 风控行为模板抓取: 抓 cactus.jd.com/behavior_report 的 data，解码后存 jd_jjg_behavior_v1
-^https?:\/\/cactus\.jd\.com\/behavior_report url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_behavior.js
+# 可选: 风控行为模板抓取。默认关闭——京东首页也会发 behavior_report，
+# 开启后每次进页面都会被拦截。内置模板已够用；需要更新模板时再临时打开这行，抓一次后注释掉
+# ^https?:\/\/cactus\.jd\.com\/behavior_report url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_behavior.js
 
 [task_local]
 ; 京东家居馆自动做任务（09:40 / 19:40 各一次；接口幂等，已完成的任务自动跳过）
 40 9,19 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_task.js, tag=京东家居馆做任务, enabled=true
 
 [MITM]
-hostname = api.m.jd.com, im-x.jd.com, im-x.m.jd.com, cactus.jd.com
+hostname = api.m.jd.com
+# 需要 im-x（wskey 续期）或 cactus（行为模板）抓取时，再把对应域名加进来：
+# im-x.jd.com, im-x.m.jd.com, cactus.jd.com

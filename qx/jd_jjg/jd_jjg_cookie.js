@@ -19,18 +19,21 @@
  *   - 仅在 pt_key / wskey 变化时通知，避免每次请求都弹通知
  *
  * 2026-12 修订:
- *   - 只抓家居馆活动请求（URL 带 appid=home-marketing 或 functionId=jjg_），
- *     不再一打开 App 就拦截并抓取所有 api.m.jd.com 请求
+ *   - 只抓家居馆活动请求（URL 带 appid=home-marketing），并且 Referer/Origin 来自首页的直接忽略
+ *   - 默认不弹通知（NOTIFY=false），避免打开 App 就被提示；需要确认时改成 true
  */
 
 const KEY = "jd_jjg_cookie_v1";
 const HOSTS = ["api.m.jd.com", "im-x.jd.com", "im-x.m.jd.com"];
+// 抓取成功是否弹通知；嫌打扰就保持 false，需要确认时改成 true
+const NOTIFY = false;
 
 // 只有进入家居馆活动（appid=home-marketing / functionId=jjg_*）才抓 cookie，
 // 避免一打开 App 就拦截所有 api.m.jd.com 请求。
 function isJjgRequest(url) {
     if (url.indexOf("api.m.jd.com") >= 0) {
-        return url.indexOf("functionId=jjg_") >= 0 || url.indexOf("appid=home-marketing") >= 0;
+        // appid=home-marketing 是家居馆活动页专用的 appid，比 functionId 前缀更严格
+        return url.indexOf("appid=home-marketing") >= 0;
     }
     return true; // im-x 仅用于补 wskey，URL 里没有活动标识
 }
@@ -72,14 +75,23 @@ function sameBase(oldCap, base) {
     return true;
 }
 
+// 从首页/其它非活动页发起的请求不抓，避免一打开 App 就触发
+function fromHomePage(headers) {
+    let ref = "";
+    try { ref = String(pick(headers, "Referer") || "") + " " + String(pick(headers, "Origin") || ""); } catch (e) { }
+    const r = ref.toLowerCase();
+    return r.indexOf("home.m.jd.com") >= 0 || r.indexOf("//m.jd.com") >= 0;
+}
+
 function main() {
     try {
         if (typeof $request === "undefined" || !$request || !$request.url) { $done(); return; }
         const url = $request.url;
         if (!HOSTS.some(h => url.indexOf(h) >= 0)) { $done(); return; }
-        if (!isJjgRequest(url)) { $done(); return; }
-
         const headers = $request.headers || {};
+        if (!isJjgRequest(url)) { $done(); return; }
+        if (fromHomePage(headers)) { $done(); return; }
+
         const rawCookie = pick(headers, "Cookie") || "";
         const ptKey = cookieVal(rawCookie, "pt_key");
         const ptPin = cookieVal(rawCookie, "pt_pin");
@@ -125,10 +137,10 @@ function main() {
             });
             $prefs.setValueForKey(JSON.stringify(capture), KEY);
 
-            if (ptKey !== oldKey) {
+            if (NOTIFY && ptKey !== oldKey) {
                 $notify("京东家居馆", "cookie 获取成功✅",
                     "已保存登录态" + (effectiveWskey ? "（含 wskey，可自动续期）" : ""));
-            } else if (!oldCap.wskey && effectiveWskey) {
+            } else if (NOTIFY && !oldCap.wskey && effectiveWskey) {
                 $notify("京东家居馆", "wskey 获取成功✅", "已开启 pt_key 无感续期");
             }
             console.log("[jd_jjg_cookie] 已保存完整 cookie(长度 " + newCookie.length + ") area=" + capture.area +
@@ -160,7 +172,7 @@ function main() {
             });
             $prefs.setValueForKey(JSON.stringify(capture), KEY);
 
-            if (!oldCap.wskey) {
+            if (NOTIFY && !oldCap.wskey) {
                 $notify("京东家居馆", "wskey 获取成功✅", "已开启 pt_key 无感续期");
             }
             console.log("[jd_jjg_cookie] 已合并 wskey(长度 " + wskey.length + ") pin=" + (pin ? "yes" : "no"));
