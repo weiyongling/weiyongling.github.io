@@ -18,6 +18,8 @@
 
 [filter_local]
 # 广告落地页（仅拦截跳转，不影响站点内容）
+# 注意: QX「重写引用」通常只导入 [rewrite_local] 和 [MITM]，不会导入本段；
+#       如需拦截广告跳转，请把下面几条手动加到「过滤器」里（不加也能去广告）。
 host-suffix, 1122crcr.com, reject
 host-suffix, r3d02f1a.com, reject
 host-suffix, 79093725.com, reject
