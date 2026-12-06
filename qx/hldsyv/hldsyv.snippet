@@ -1,0 +1,37 @@
+# hldsyv.cc 全站去广告 —— Quantumult X 片段配置
+#
+# 功能: 去掉 hldsyv.cc 的列表广告卡、横向广告条、弹窗广告、
+#       「精品应用」推广菜单、下载APP/福利应用入口等推广内容。
+#       正文、封面图、视频播放、分类与搜索均保留。
+#
+# 部署步骤:
+#   1. QX 首页 → 设置 → 重写 → 引用，添加本文件地址（或手动抄下面几段）
+#   2. 开启「重写」与「MitM」，安装并信任证书
+#   3. 打开站点前先清一下浏览器缓存；之后直接访问即可
+#
+# 说明: 广告图和文章封面共用 hkyy0833.com CDN，所以没有整段拦 CDN，
+#       而是用 HTML 响应改写 + 精确删除广告节点，避免误伤内容图。
+
+[rewrite_local]
+# 改写站点 HTML：删除广告位 / 广告脚本 / 推广链接
+^https?:\/\/(?:[a-z0-9-]+\.)*hldsyv\.cc\/ url script-response-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/hldsyv/hldsyv-adblock.js
+
+[filter_local]
+# 广告落地页（仅拦截跳转，不影响站点内容）
+host-suffix, 1122crcr.com, reject
+host-suffix, r3d02f1a.com, reject
+host-suffix, 79093725.com, reject
+host-suffix, guancangp.com, reject
+host-suffix, 7w5rs.cn, reject
+host-suffix, seseai.com, reject
+host-suffix, pbnvhqiipqfvwrpasipdtinwso.com, reject
+host-suffix, adiaviphprbplntkyptulbcgmf.com, reject
+host-suffix, wtxca1ol.work, reject
+host-suffix, ysdmkni.cn, reject
+host-suffix, 2167qapjmk5.xyz, reject
+host-suffix, nssy7yce3q.cc, reject
+host-suffix, d3ek0sbg4qblw4.cloudfront.net, reject
+host-suffix, d594rfsmixf5i.cloudfront.net, reject
+
+[MITM]
+hostname = *.hldsyv.cc, hldsyv.cc
