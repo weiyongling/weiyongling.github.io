@@ -8,7 +8,9 @@
  *   2. 删除弹窗广告 / 应用中心脚本（POP_AD_CACHE_MS）
  *   3. 删除所有 rel="sponsored nofollow" 推广链接
  *      （列表广告卡、下载APP、福利应用、底部菜单广告等）
- *   4. 注入 CSS + 运行时清理，兜底动态插入的广告
+ *   4. 共用 CDN 兜底：只把广告目录 /system/ 的图片换成 1x1 透明图，
+ *      正文图 /image/、视频 /video/、文章数据 /article/ 不受影响
+ *   5. 注入 CSS + 运行时清理，兜底动态插入的广告
  *************************************************************/
 
 var BODY = $response.body;
@@ -32,7 +34,21 @@ if (typeof BODY !== 'string' || !/<html[\s>]/i.test(BODY)) {
     ''
   );
 
-  // 4. 注入兜底样式和运行时清理
+  // 4. 共用 CDN 兜底：广告图和正文图都在 hkyy0833.com，这里按目录区分。
+  //    广告图：/system/<yyyymm>/<32位>，正文图：/image/，视频：/video/，文章：/article/。
+  //    把 /system/ 图片地址直接换成 1x1 透明图，浏览器就不会再去 CDN 拉广告图。
+  var BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  html = html.replace(
+    /https?:\/\/(?:[a-z0-9-]+\.)*hkyy0833\.com\/system\/[^"'\s<>&]*/gi,
+    BLANK_IMG
+  );
+  // 兼容 JSON / HTML 实体里被转义的写法 https:\/\/...\/system\/...
+  html = html.replace(
+    /https?:\\\/\\\/(?:[a-z0-9-]+\.)*hkyy0833\.com\\\/system\\\/[^"'\s<>&]*/gi,
+    BLANK_IMG
+  );
+
+  // 5. 注入兜底样式和运行时清理
   var shield = ''
     + '<style id="hldsyv-adblock-style">'
     + '.horizontal-banner,.post-card-ads,.adspop,'
