@@ -17,6 +17,8 @@
  *
  * 说明:
  *   - TARGETS 留空 = 抢所有有库存的；填关键字 = 只抢名字/描述匹配的
+ *   - 自动排除 5折券/代金券/红包等（关键字 + rewardType），只抢实物
+ *   - 兑换前校验金币，金币不足的跳过，避免空跑
  *   - 有库存且积分够就下单，成功后通知；库存 0 继续轮询到本轮预算用完
  *   - 实物兑换需要账号已设置收货地址；积分不足/未登录会直接停止并通知
  */
@@ -27,6 +29,10 @@ const ACTIVITY_ID = "4";
 // ---- 配置 ----
 // 想抢的商品关键字（匹配 rewardName / rewardDesc / rewardValue）；空数组 = 所有有库存的都抢
 const TARGETS = ["擦手巾", "地板拖", "香薰", "四件套"];
+// 排除项：名字/描述命中这些词的一律不抢（5折券、代金券、红包等）
+const EXCLUDE_KEYWORDS = ["券", "折", "红包", "代金", "PLUS", "会员"];
+// 排除的奖励类型：TICKET(2)/RED_PACKET(4)/NORMAL_RED_PACKET(6)/COUPON(7)/GRAB_COUPONS(8)/FINANCING_COUPON(12)
+const EXCLUDE_REWARD_TYPES = [2, 4, 6, 7, 8, 12];
 // 积分兑换 tab: CREDITS=1, VIRTUAL_POINTS=24
 const REWARD_TYPES = [1, 24];
 const POLL_MS = 900;                 // 轮询间隔
@@ -129,6 +135,37 @@ function itemStock(item) {
     if (v === undefined || v === null) return null; // 没有库存字段 = 可能不限量
     return Number(v);
 }
+function itemRewardType(item) {
+    const r = (item.rewards && item.rewards[0]) || {};
+    const v = r.rewardType !== undefined ? r.rewardType : item.rewardType;
+    return v === undefined || v === null ? null : Number(v);
+}
+function isCoupon(item) {
+    const desc = itemDesc(item);
+    for (const k of EXCLUDE_KEYWORDS) if (desc.indexOf(k) >= 0) return true;
+    const t = itemRewardType(item);
+    return t !== null && EXCLUDE_REWARD_TYPES.indexOf(t) >= 0;
+}
+
+function dig(obj, key) {
+    if (!obj || typeof obj !== "object") return undefined;
+    if (key in obj && obj[key] !== undefined && obj[key] !== null) return obj[key];
+    for (const w of ["data", "result"]) {
+        if (obj[w] && typeof obj[w] === "object") {
+            const r = dig(obj[w], key);
+            if (r !== undefined) return r;
+        }
+    }
+    return undefined;
+}
+
+async function queryScore() {
+    const r = await api("jjg_mainPage", { activityId: ACTIVITY_ID });
+    const s = dig(r.json, "availableScore");
+    if (s === undefined || s === null) return null;
+    const n = Number(s);
+    return isNaN(n) ? null : n;
+}
 
 async function queryRewards() {
     const all = [];
@@ -148,8 +185,9 @@ async function queryRewards() {
 }
 
 function matchTargets(list) {
-    if (!TARGETS.length) return list;
-    return list.filter(it => {
+    const goods = list.filter(it => !isCoupon(it)); // 5折券/代金券等一律排除
+    if (!TARGETS.length) return goods;
+    return goods.filter(it => {
         const s = itemDesc(it);
         return TARGETS.some(k => s.indexOf(k) >= 0);
     });
@@ -179,6 +217,10 @@ async function main() {
     }
     buildUA();
 
+    let score = null;
+    try { score = await queryScore(); } catch (e) { score = null; }
+    console.log("[jd_jjg_exchange] 当前金币=" + (score === null ? "未知" : score));
+
     let firstLog = true;
     let lastNoStock = "";
     while (budgetOk()) {
@@ -195,11 +237,14 @@ async function main() {
 
         const targets = matchTargets(list);
         if (firstLog) {
-            console.log("[jd_jjg_exchange] 兑换列表 " + list.length + " 项，匹配 " + targets.length + " 项");
+            console.log("[jd_jjg_exchange] 兑换列表 " + list.length + " 项，可抢 " + targets.length + " 项");
             list.forEach(it => {
-                const r = (it.rewards && it.rewards[0]) || {};
+                const coupon = isCoupon(it);
+                const price = Number(it.exchangeRate);
+                const afford = score !== null && !isNaN(price) ? (score >= price) : true;
                 console.log("  · " + itemName(it) + " | 库存=" + itemStock(it) + " | 积分=" + it.exchangeRate +
-                    " | 完成=" + !!it.completionFlag + " | id=" + it.encryptAssignmentId);
+                    " | 完成=" + !!it.completionFlag + (coupon ? " | 券-跳过" : "") +
+                    (!afford ? " | 金币不足" : "") + " | id=" + it.encryptAssignmentId);
             });
             firstLog = false;
         }
@@ -208,6 +253,8 @@ async function main() {
             const stock = itemStock(it);
             if (it.completionFlag) continue;
             if (stock !== null && stock <= 0) continue;
+            const price = Number(it.exchangeRate);
+            if (score !== null && !isNaN(price) && price > score) continue; // 金币不够，别浪费请求
             if (DRY_RUN) {
                 console.log("[jd_jjg_exchange] DRY_RUN 可兑换: " + itemName(it) + " 库存=" + stock);
                 continue;
