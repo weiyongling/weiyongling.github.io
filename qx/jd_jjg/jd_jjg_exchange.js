@@ -27,8 +27,8 @@ const KEY = "jd_jjg_cookie_v1";
 const ACTIVITY_ID = "4";
 
 // ---- 配置 ----
-// 想抢的商品关键字（匹配 rewardName / rewardDesc / rewardValue）；空数组 = 所有有库存的都抢
-const TARGETS = ["擦手巾", "地板拖", "香薰", "四件套"];
+// 想抢的商品关键字（匹配 rewardName / rewardDesc / rewardValue）；空数组 = 所有非券类、有库存且金币够的都抢
+const TARGETS = [];
 // 排除项：名字/描述命中这些词的一律不抢（5折券、代金券、红包等）
 const EXCLUDE_KEYWORDS = ["券", "折", "红包", "代金", "PLUS", "会员"];
 // 排除的奖励类型：TICKET(2)/RED_PACKET(4)/NORMAL_RED_PACKET(6)/COUPON(7)/GRAB_COUPONS(8)/FINANCING_COUPON(12)
