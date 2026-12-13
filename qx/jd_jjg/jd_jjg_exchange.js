@@ -184,8 +184,19 @@ async function queryRewards() {
     return { list: all, raw: lastRaw, json: lastJson, status: lastStatus };
 }
 
+function itemId(item) {
+    return item.encryptAssignmentId ||
+        (item.rewards && item.rewards[0] && item.rewards[0].encryptAssignmentId) || "";
+}
+// 只有真正可兑换的商品才有 id + 积分价格；过滤掉「金币」等奖励记录
+function isValidExchangeItem(item) {
+    if (!itemId(item)) return false;
+    const p = Number(item.exchangeRate);
+    return !isNaN(p) && p > 0;
+}
+
 function matchTargets(list) {
-    const goods = list.filter(it => !isCoupon(it)); // 5折券/代金券等一律排除
+    const goods = list.filter(it => isValidExchangeItem(it) && !isCoupon(it)); // 去掉券和无效记录
     if (!TARGETS.length) return goods;
     return goods.filter(it => {
         const s = itemDesc(it);
@@ -194,10 +205,11 @@ function matchTargets(list) {
 }
 
 async function doExchange(item) {
-    const id = item.encryptAssignmentId || (item.rewards && item.rewards[0] && item.rewards[0].encryptAssignmentId);
+    const id = itemId(item);
     if (!id) return { ok: false, code: -1, msg: "缺少 encryptAssignmentId" };
     const body = { activityId: ACTIVITY_ID, type: 5, encryptAssignId: id, itemId: id, assignId: id };
-    if (item.encryptProjectId) body.encryptProjectId = item.encryptProjectId;
+    const proj = item.encryptProjectId || (item.rewards && item.rewards[0] && item.rewards[0].encryptProjectId);
+    if (proj) body.encryptProjectId = proj;
     const r = await api("jjg_doInteractiveAssignment", body);
     const j = r.json || {};
     const code = j.code;
@@ -237,15 +249,17 @@ async function main() {
 
         const targets = matchTargets(list);
         if (firstLog) {
-            console.log("[jd_jjg_exchange] 兑换列表 " + list.length + " 项，可抢 " + targets.length + " 项");
+            const valid = list.filter(isValidExchangeItem).length;
+            console.log("[jd_jjg_exchange] 兑换列表 " + list.length + " 项（有效 " + valid + "），可抢 " + targets.length + " 项");
             list.forEach(it => {
                 const coupon = isCoupon(it);
                 const price = Number(it.exchangeRate);
                 const afford = score !== null && !isNaN(price) ? (score >= price) : true;
-                console.log("  · " + itemName(it) + " | 库存=" + itemStock(it) + " | 积分=" + it.exchangeRate +
-                    " | 完成=" + !!it.completionFlag + (coupon ? " | 券-跳过" : "") +
-                    (!afford ? " | 金币不足" : "") + " | id=" + it.encryptAssignmentId);
+                console.log("  · " + (itemName(it) || "(无名称)") + " | 库存=" + itemStock(it) + " | 积分=" + it.exchangeRate +
+                    " | 完成=" + !!it.completionFlag + (isValidExchangeItem(it) ? "" : " | 无效-跳过") +
+                    (coupon ? " | 券-跳过" : "") + (!afford ? " | 金币不足" : "") + " | id=" + itemId(it));
             });
+            if (list[0]) console.log("[jd_jjg_exchange] 首条原始结构: " + JSON.stringify(list[0]).slice(0, 1200));
             firstLog = false;
         }
 
@@ -277,6 +291,7 @@ async function main() {
             }
             // 抢光/库存不足/系统繁忙 → 继续轮询
             lastNoStock = m;
+            await sleep(600 + Math.floor(Math.random() * 400));
         }
 
         await sleep(POLL_MS);
