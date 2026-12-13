@@ -141,6 +141,8 @@ function taskDesc(t) {
     return [t && t.assignmentName, t && t.assignmentDesc, e.rewardName, e.rewardDesc].filter(Boolean).join(" ");
 }
 function isCouponTask(t) {
+    // 真实商品 assignmentDesc=duihuangou；5折券/代金券 assignmentDesc=duihuan
+    if (t && t.assignmentDesc === "duihuan") return true;
     const s = taskDesc(t);
     for (const k of EXCLUDE_KEYWORDS) if (s.indexOf(k) >= 0) return true;
     return false;
@@ -150,15 +152,20 @@ function numOrNull(v) {
     const n = Number(v);
     return isNaN(n) ? null : n;
 }
+function firstReward(t) {
+    return (t && t.rewards && t.rewards[0]) || {};
+}
 function taskPrice(t) {
     const e = (t && t.ext) || {};
     return numOrNull(e.exchangeRate !== undefined ? e.exchangeRate :
-        (e.score !== undefined ? e.score : (e.price !== undefined ? e.price : t.exchangeRate)));
+        (t.exchangeRate !== undefined ? t.exchangeRate : (e.score !== undefined ? e.score : e.price)));
 }
 function taskStock(t) {
-    const e = (t && t.ext) || {};
-    return numOrNull(e.restRewardStock2 !== undefined ? e.restRewardStock2 :
-        (e.stock !== undefined ? e.stock : (e.rewardStock !== undefined ? e.rewardStock : t.restRewardStock2)));
+    // 库存就在 rewards[0].restRewardStock2；ext 里没有
+    const r = firstReward(t);
+    const v = r.restRewardStock2 !== undefined ? r.restRewardStock2 :
+        ((t && t.restRewardStock2) !== undefined ? t.restRewardStock2 : null);
+    return numOrNull(v);
 }
 
 async function doExchange(t) {
