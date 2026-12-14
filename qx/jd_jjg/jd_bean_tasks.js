@@ -24,8 +24,8 @@ const UA = "jdapp;iPhone;16.2.50;;;M/5.0;appBuild/172000;jdSupportDarkMode/0;lan
 const REFERER = "https://bean.m.jd.com/bean/signIndex.action";
 const START_TS = Date.now();
 const MAX_RUNTIME_MS = 6 * 60 * 1000;
-const SAMPLE_GAP = 1200;
-const MAX_ROUNDS = 30;
+const SAMPLE_GAP = 3500;
+const MAX_ROUNDS = 8;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms + Math.floor(Math.random() * 400)));
 const enc = s => encodeURIComponent(s);
@@ -170,9 +170,9 @@ async function main() {
         return;
     }
 
-    let rounds = 0, doneCount = 0, riskHit = "";
+    let rounds = 0, doneCount = 0, riskHit = "", stop = false;
     for (const t of q.tasks) {
-        if (!budgetOk() || rounds >= MAX_ROUNDS) break;
+        if (stop || !budgetOk() || rounds >= MAX_ROUNDS) break;
         const pg = taskProgress(t);
         if (pg.done >= pg.total) continue;
 
@@ -180,22 +180,23 @@ async function main() {
         if (t.taskType === 12) {
             const r = await homeIconTask();
             lines.push(r);
+            if (/VH304|TI120|402|S109/.test(r)) { riskHit = r; stop = true; break; }
             await sleep(SAMPLE_GAP);
             continue;
         }
 
         // 每个子任务一次
         for (const sub of subTokens(t)) {
-            if (!budgetOk() || rounds >= MAX_ROUNDS) break;
+            if (stop || !budgetOk() || rounds >= MAX_ROUNDS) break;
             rounds++;
 
             const claim = await api("beanDoTask", { actionType: 1, taskToken: sub.taskToken });
             let risk = riskOf(claim);
             if (risk) {
                 riskHit = risk;
-                lines.push("[" + t.taskName + "] 领取失败 " + risk);
-                await sleep(2500 + Math.random() * 1500);
-                continue;
+                lines.push("[" + t.taskName + "] 领取失败 " + risk + "，停止本轮");
+                stop = true;
+                break;
             }
 
             // 打开任务页并按 waitDuration 停留
@@ -211,7 +212,7 @@ async function main() {
                 lines.push("[" + t.taskName + "] 完成" + (g && g.addedGrowth ? " +" + g.addedGrowth + "成长值" : ""));
             } else {
                 lines.push("[" + t.taskName + "] 完成失败 " + (risk || (fin.json && fin.json.errorMessage) || resBrief(fin)));
-                if (risk) riskHit = risk;
+                if (risk) { riskHit = risk; stop = true; break; }
             }
             await sleep(SAMPLE_GAP);
         }
