@@ -37,6 +37,8 @@
 ; */2 9-23 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_exchange.js, tag=京东家居馆抢兑换, enabled=true
 ; 京东京豆签到（默认注释；先确认 jd.com 流量走 DIRECT/国内节点，海外 IP 会 S109 风控）
 ; 5 0 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_bean_sign.js, tag=京东京豆签到, enabled=true
+; 京东京豆任务（签到+早安豆+任务列表+首页图标，默认注释；同样需要国内 IP）
+; 10 0,8,12,20 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_bean_tasks.js, tag=京东京豆任务, enabled=true
 
 [MITM]
 hostname = api.m.jd.com
