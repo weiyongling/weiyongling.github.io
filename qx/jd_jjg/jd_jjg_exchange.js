@@ -18,6 +18,7 @@
  *   - TARGETS 留空 = 抢所有非券类；填关键字 = 只抢匹配的
  *   - 自动排除 5折券/代金券/红包等，只抢实物
  *   - 有库存且金币够才提交，成功后通知
+ *   - 金币不够兑换任何一项时直接结束，不再空转轮询
  */
 
 const KEY = "jd_jjg_cookie_v1";
@@ -227,6 +228,25 @@ async function main() {
                 console.log("[jd_jjg_exchange] 无候选，首条兑换任务 ext: " + JSON.stringify(exchangeAll[0].ext || {}).slice(0, 900));
             }
             firstLog = false;
+        }
+
+        // 金币不够兑换任何一项 → 直接结束，不再空转
+        if (score !== null && candidates.length) {
+            const prices = [];
+            let anyAffordable = false;
+            for (const t of candidates) {
+                const p = taskPrice(t);
+                if (p === null) { anyAffordable = true; break; }
+                prices.push(p);
+                if (p <= score) anyAffordable = true;
+            }
+            if (!anyAffordable && prices.length) {
+                const minPrice = Math.min.apply(null, prices);
+                console.log("[jd_jjg_exchange] 金币不足：当前 " + score + "，最低需要 " + minPrice + "，结束");
+                $notify("京东家居馆抢兑", "金币不足，已停止", "当前 " + score + "，最低需要 " + minPrice);
+                $done();
+                return;
+            }
         }
 
         for (const t of candidates) {
