@@ -35,6 +35,8 @@
 40 9,19 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_task.js, tag=京东家居馆做任务, enabled=true
 ; 积分兑换抢购（默认注释；按需改成自己的时间/频率后启用。示例：9-23 点每 2 分钟跑一次，每次最多 4 分钟）
 ; */2 9-23 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_exchange.js, tag=京东家居馆抢兑换, enabled=true
+; 京东京豆签到（默认注释；先确认 jd.com 流量走 DIRECT/国内节点，海外 IP 会 S109 风控）
+; 5 0 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_bean_sign.js, tag=京东京豆签到, enabled=true
 
 [MITM]
 hostname = api.m.jd.com
