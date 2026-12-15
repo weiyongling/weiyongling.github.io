@@ -20,6 +20,11 @@
 # 关于 cactus 行为模板抓取：默认关闭，避免首页/其它页面也触发拦截；内置模板已够用。
 
 [rewrite_local]
+# 京东京豆任务 checkInTask 参数抓取（不逆向 h5st）:
+# 打开京东 App「京豆任务」页时抓 checkInTaskList/checkInTaskDo 的真实参数
+# （Cookie/UA/Referer/x-api-eid-token/uuid/openudid/x_app_key/screen/area/body）
+# 存到 jd_checkin_cfg_v1，供 jd_bean_checkin.js 定时重放
+^https?:\/\/api\.m\.jd\.com\/.*functionId=(checkInTaskList|checkInTaskDo|findBeanSceneNew) url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_checkin_capture.js
 # cookie 抓取: 只匹配家居馆活动请求（appid=home-marketing），
 # 不再一打开 App 就拦截所有 api.m.jd.com 请求
 ^https?:\/\/api\.m\.jd\.com\/.*appid=home-marketing url script-request-header https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_cookie.js
@@ -31,6 +36,9 @@
 # ^https?:\/\/cactus\.jd\.com\/behavior_report url script-request-body https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_behavior.js
 
 [task_local]
+; 京东京豆任务 checkInTask 渠道（签到+浏览任务，约 21 项/天；不逆向 h5st：
+; 先用上面的 jd_checkin_capture.js 打开 App 京豆任务页抓一次参数，再启用本任务）
+30 8 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_bean_checkin.js, tag=京东京豆任务, enabled=true
 ; 京东家居馆自动做任务（09:40 / 19:40 各一次；接口幂等，已完成的任务自动跳过）
 40 9,19 * * * https://raw.githubusercontent.com/weiyongling/weiyongling.github.io/main/qx/jd_jjg/jd_jjg_task.js, tag=京东家居馆做任务, enabled=true
 ; 积分兑换抢购（默认注释；按需改成自己的时间/频率后启用。示例：9-23 点每 2 分钟跑一次，每次最多 4 分钟）
